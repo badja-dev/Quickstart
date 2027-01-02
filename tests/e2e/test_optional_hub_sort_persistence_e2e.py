@@ -67,6 +67,7 @@ def test_fresh_settings_navigation_reload_and_config_switch_autosave(page, live_
     with page.expect_response(lambda r: r.request.method == "POST" and "/step/" in r.url) as saved:
         page.locator('.qs-step-link[data-jumpto-page="020-tmdb"]').first.evaluate("el => el.click()")
     assert saved.value.ok
+    page.wait_for_url("**/step/020-tmdb**")
     assert "auto_sort_hubs=" in saved.value.request.post_data
     assert "auto_sort_hubs=None" not in saved.value.request.post_data
     assert not page.locator("#qs-save-error").count()

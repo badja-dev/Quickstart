@@ -1,5 +1,13 @@
 import pytest
 
+from overlay_section import expand_overlays
+from test_ratings_matrix_artifacts_e2e import _seed_library_settings_for_artifacts
+
+
+@pytest.fixture
+def ratings_libraries(monkeypatch, qs_module):
+    _seed_library_settings_for_artifacts(monkeypatch, qs_module)
+
 
 def _ratings_context(page, library_id=None, builder_level=None):
     return page.evaluate(
@@ -28,6 +36,7 @@ def _ratings_context(page, library_id=None, builder_level=None):
 
 
 def _ensure_ratings_harness(page):
+    page.wait_for_function("() => typeof window.wireRatingsOffsetSync === 'function'")
     return page.evaluate("""() => {
           const existing = document.querySelector('[data-test-ratings-harness="true"]');
           if (existing) return existing.dataset.templateName || 'test_ratings_overlay';
@@ -113,37 +122,15 @@ def _ensure_ratings_harness(page):
         }""")
 
 
-def _load_library_with_ratings(page, builder_level=None):
-    library_ids = page.evaluate("""() => Array.from(document.querySelectorAll('#libraryPicker option[value]'))
-          .map(opt => opt.value)
-          .filter(Boolean)""")
-    for library_id in library_ids:
-        page.select_option("#libraryPicker", library_id)
-        page.wait_for_function(
-            """(libraryId) => {
-              const card = document.querySelector('#library-form-container .library-settings-card');
-              return !!card && card.dataset.libraryId === libraryId;
-            }""",
-            arg=library_id,
-            timeout=10000,
-        )
-        page.wait_for_timeout(300)
-        ctx = _ratings_context(page, library_id, builder_level)
-        if ctx:
-            ctx["libraryId"] = library_id
-            return ctx
-    active_library_id = page.evaluate("""() => {
-          const card = document.querySelector('#library-form-container .library-settings-card');
-          return card?.dataset?.libraryId || null;
-        }""")
-    if active_library_id:
-        page.wait_for_timeout(250)
-        ctx = _ratings_context(page, active_library_id, builder_level)
-        if ctx:
-            ctx["libraryId"] = active_library_id
-            return ctx
-    template_name = _ensure_ratings_harness(page)
-    return {"templateName": template_name, "libraryId": None}
+def _load_library_with_ratings(page, builder_level):
+    page.wait_for_load_state("networkidle")
+    library_id = page.locator('#libraryPicker option[data-library-type="show"]').first.get_attribute("value")
+    page.select_option("#libraryPicker", library_id)
+    expand_overlays(page, library_id)
+    ctx = _ratings_context(page, library_id, builder_level)
+    assert ctx, f"No {builder_level} ratings overlay on the library card"
+    ctx["libraryId"] = library_id
+    return ctx
 
 
 def _set_by_name(page, name, value):
@@ -188,11 +175,13 @@ def _get_number_or_none(page, name):
     )
 
 
-def _configure_rating_slots(page, template, enabled):
+def _configure_rating_slots(page, template, enabled, builder_level="show"):
+    # Episode overlays only offer IMDb and TMDb images.
+    images = ("imdb", "tmdb", "imdb") if builder_level == "episode" else ("rt_tomato", "imdb", "tmdb")
     slot_values = {
-        "rating1": ("user", "rt_tomato"),
-        "rating2": ("critic", "imdb"),
-        "rating3": ("audience", "tmdb"),
+        "rating1": ("user", images[0]),
+        "rating2": ("critic", images[1]),
+        "rating3": ("audience", images[2]),
     }
     for slot, (rating_value, image_value) in slot_values.items():
         use_slot = slot in enabled
@@ -384,12 +373,11 @@ def _ratings_layer_margins(page, library_id, board_type):
 
 
 @pytest.mark.e2e
-def test_ratings_position_changes_reset_shared_offsets(page, live_server):
+def test_ratings_position_changes_reset_shared_offsets(page, live_server, ratings_libraries):
     page.goto(f"{live_server}/step/025-libraries", wait_until="domcontentloaded")
     page.wait_for_selector("#libraryPicker", timeout=10000)
 
     ctx = _load_library_with_ratings(page, builder_level="show")
-    assert ctx, "Ratings overlay group not found"
     template = ctx["templateName"]
 
     h_name = f"{template}[horizontal_offset]"
@@ -458,18 +446,17 @@ def test_ratings_shared_nudge_sync_respects_anchor_math(page, live_server):
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("builder_level", ["show", "episode"])
-def test_ratings_edge_positions_respect_15px_margin(page, live_server, builder_level):
+def test_ratings_edge_positions_respect_15px_margin(page, live_server, builder_level, ratings_libraries):
     page.goto(f"{live_server}/step/025-libraries", wait_until="domcontentloaded")
     page.wait_for_selector("#libraryPicker", timeout=10000)
 
     ctx = _load_library_with_ratings(page, builder_level=builder_level)
-    assert ctx, "Ratings overlay group not found"
     template = ctx["templateName"]
-    library_id = ctx.get("libraryId")
+    library_id = ctx["libraryId"]
 
     _set_if_exists(page, f"{template}[builder_level]", builder_level)
     _enable_overlay_group(page, template)
-    _configure_rating_slots(page, template, {"rating1", "rating2", "rating3"})
+    _configure_rating_slots(page, template, {"rating1", "rating2", "rating3"}, builder_level)
 
     combos = [
         ("vertical", "left", "top"),
@@ -484,17 +471,6 @@ def test_ratings_edge_positions_respect_15px_margin(page, live_server, builder_l
         _set_by_name(page, f"{template}[horizontal_position]", hp)
         _set_by_name(page, f"{template}[vertical_position]", vp)
         page.wait_for_timeout(350)
-
-        # If fixture cannot provide a real library card/canvas, still validate
-        # edge-anchor defaults via shared offsets to avoid skip-only coverage.
-        if not library_id:
-            got_h = _get_number_value(page, f"{template}[horizontal_offset]")
-            got_v = _get_number_value(page, f"{template}[vertical_offset]")
-            expected_h = 0 if hp == "center" else 15
-            expected_v = 0 if vp == "center" else 15
-            assert got_h == expected_h, f"horizontal_offset mismatch for {builder_level} {alignment}/{hp}/{vp}: " f"expected {expected_h}, got {got_h}"
-            assert got_v == expected_v, f"vertical_offset mismatch for {builder_level} {alignment}/{hp}/{vp}: " f"expected {expected_v}, got {got_v}"
-            continue
 
         margins = _ratings_layer_margins(page, library_id, board_type)
         assert margins is not None, f"Ratings layer not available for {builder_level} {alignment}/{hp}/{vp}"
@@ -519,15 +495,14 @@ def test_ratings_edge_positions_respect_15px_margin(page, live_server, builder_l
         (("rating2",), "episode"),
     ],
 )
-def test_ratings_slot_order_across_position_combos(page, live_server, enabled_slots, builder_level):
+def test_ratings_slot_order_across_position_combos(page, live_server, enabled_slots, builder_level, ratings_libraries):
     page.goto(f"{live_server}/step/025-libraries", wait_until="domcontentloaded")
     page.wait_for_selector("#libraryPicker", timeout=10000)
 
     ctx = _load_library_with_ratings(page, builder_level=builder_level)
-    assert ctx, "Ratings overlay group not found"
     template = ctx["templateName"]
     _set_if_exists(page, f"{template}[builder_level]", builder_level)
-    _configure_rating_slots(page, template, set(enabled_slots))
+    _configure_rating_slots(page, template, set(enabled_slots), builder_level)
 
     for alignment in ("vertical", "horizontal"):
         for hp in ("left", "center", "right"):

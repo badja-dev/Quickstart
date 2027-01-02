@@ -46,7 +46,7 @@ def test_plex_browser_approval_and_server_validation(page, live_server, app, mon
     monkeypatch.setattr(auth, "requests", SimpleNamespace(post=lambda *args, **kwargs: PlexResponse({"id": 123, "code": "test-pin", "expiresIn": 60}), get=plex_get))
 
     def validate(data):
-        assert data == {"plex_url": server_url, "plex_token": "approved-token"}
+        assert data == {"plex_url": server_url, "plex_token": "approved-token", "force_refresh": True}
         return jsonify(
             {
                 "validated": True,

@@ -400,6 +400,7 @@ def test_validate_kometa_root_syncs_managed_assets_to_kometa(page, live_server, 
     class _RunResult:
         def __init__(self, stdout):
             self.stdout = stdout
+            self.returncode = 0
 
     monkeypatch.setattr(qs_module.subprocess, "run", lambda *args, **kwargs: _RunResult("Requirement already satisfied"))
 

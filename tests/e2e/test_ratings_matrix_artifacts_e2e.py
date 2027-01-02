@@ -17,6 +17,7 @@ import pytest
 import modules.helpers as helpers
 from flask import session
 from PIL import Image, ImageChops
+from overlay_section import expand_overlays
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from ruamel.yaml import YAML
 
@@ -498,6 +499,7 @@ def _load_library_with_ratings(page, builder_level=None, library_type=None):
         for attempt in range(1, LIBRARY_LOAD_RETRIES + 1):
             try:
                 page.select_option("#libraryPicker", library_id)
+                expand_overlays(page, library_id)
                 page.wait_for_function(
                     """([libraryId, builderLevel]) => {
                       const card = document.querySelector(
@@ -563,6 +565,7 @@ def _ensure_library_card_loaded(page, library_id, library_type=None):
                 arg=library_id,
                 timeout=per_attempt_timeout_ms,
             )
+            expand_overlays(page, library_id)
             page.wait_for_timeout(120)
             return True
         except PlaywrightTimeoutError:
@@ -1544,6 +1547,7 @@ def test_generate_ratings_matrix_artifacts(page, live_server, monkeypatch, qs_mo
 
     page.goto(f"{live_server}/step/025-libraries", wait_until="domcontentloaded")
     page.wait_for_selector("#libraryPicker", timeout=10000)
+    page.wait_for_load_state("networkidle")
 
     total_cases = len(cases)
     total_chunk_target = math.ceil(total_cases / CHUNK_SIZE) if (WITH_KOMETA_RENDER and mode == "chunked" and total_cases > 0) else 0
