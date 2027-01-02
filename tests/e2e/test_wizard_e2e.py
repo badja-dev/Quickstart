@@ -2182,6 +2182,8 @@ def test_kometa_module_runs_without_console_errors(page, live_server):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("console", lambda msg: errors.append(f"{msg.type}: {msg.text}") if msg.type == "error" else None)
+    # A running Kometa on a page without run controls, whatever processes this machine has.
+    page.route("**/kometa-status", lambda route: route.fulfill(json={"status": "running"}))
     page.goto(f"{live_server}/step/900-kometa", wait_until="domcontentloaded")
     page.wait_for_timeout(1000)
     relevant = [e for e in errors if any(kw in e.lower() for kw in ("kometa.js", "900-kometa", "strict mode", "redeclar", "is not defined"))]

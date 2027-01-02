@@ -1501,6 +1501,10 @@ function checkKometaStatus () {
         renderRunProgress(kometaState.lastRunProgressPayload)
       }
 
+      // Run controls are only rendered once the config is valid, and the busy states need them.
+      const busy = data.status === 'running' || data.status === 'scheduled_waiting' || data.pending_start || kometaState.kometaUpdating
+      if (!runNow && busy) return
+
       if (data.pending_start && data.status !== 'running') {
         applyActiveRunCommandState(
           data.pending_command || kometaState.activeRunCommandOverride || getRecoveryRunCommand(),
